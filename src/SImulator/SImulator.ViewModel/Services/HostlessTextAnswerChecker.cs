@@ -28,6 +28,12 @@ internal static class HostlessTextAnswerChecker
             return false;
         }
 
+        if (normalized.EndsWith("ов", StringComparison.Ordinal) && normalized.Length >= 7 &&
+            keys.Contains(normalized[..^2] + "ы", StringComparer.Ordinal))
+        {
+            return true;
+        }
+
         var answerWords = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return keys.Any(key => HasOnlyTypos(answerWords, key)) ||
             HostlessAnswerAliases.IsAlternateName(normalized, keys);
@@ -35,7 +41,7 @@ internal static class HostlessTextAnswerChecker
 
     internal static string Normalize(string answer)
     {
-        var tokens = answer.Normalize().ToLowerInvariant().Replace('ё', 'е')
+        var tokens = answer.Normalize().ToLowerInvariant().Replace('ё', 'е').Replace('’', '\'')
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
         return string.Join(" ", tokens

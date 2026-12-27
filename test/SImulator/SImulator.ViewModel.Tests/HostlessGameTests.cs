@@ -43,6 +43,8 @@ public sealed class HostlessGameTests
     [TestCase("South Park", "Саут Парк", null, 100)]
     [TestCase("Куну-фу Панда", "Кунг-фу Панда", null, 100)]
     [TestCase("Куну-фу Панда", "Кунг фу Панда", null, 100)]
+    [TestCase("Симпсоны", "Симпсонов", null, 100)]
+    [TestCase("Surf's Up", "Surf’s Up", null, 100)]
     [TestCase("Киссинджер", "Кисиснджер", null, 100)]
     [TestCase("Марс", "Мрас", null, 100)]
     [TestCase("Марс", "Марш", null, -100)]
@@ -534,6 +536,14 @@ public sealed class HostlessGameTests
         Assert.That(game.Players.Select(player => player.Sum), Is.EqualTo(expected));
     }
 
+    [TestCase("Назвать мульт по моменту", "Кунг-фу Панда: Праздничный выпуск", "Кунг-фу Панда", -100)]
+    [TestCase("Назвать группу", "Стекловата - Новый год", "Стекловата", 100)]
+    [TestCase("Назвать группу", "Стекловата - Новый год", "Новый год", -100)]
+    [TestCase("Правда ли, что это верно?", "Ложь", "нет", 100)]
+    [TestCase("Правда ли, что это верно?", "Правда", "нет", -100)]
+    [TestCase("Что летит без крыльев?", "туча / облако", "облако", 100)]
+    [TestCase("Назовите три вида излучений", "Альфа, бета, гамма", "альфа, бета", -100)]
+    [TestCase("Назовите три вида излучений", "Альфа, бета, гамма", "гамма, альфа, бета", 100)]
     [TestCase("Чья фраза?", "Олаф - Холодное сердце", "Олаф", 100)]
     [TestCase("Чья фраза?", "Олаф - Холодное сердце", "Холодное сердце", -100)]
     [TestCase("Имя дракона\r\nВселенная - 0.5 балла", "Дрогон - Игра престолов", "Игра престолов", 50)]
@@ -542,6 +552,27 @@ public sealed class HostlessGameTests
         var question = CreateQuestion();
         question.Parameters[QuestionParameterNames.Question] = TextContent(prompt);
         question.Right.Add(key);
+        await using var game = await StartAsync(new GeneratedPackage(question));
+        await SelectFirstQuestionAsync(game);
+        await AdvanceUntilAsync(game, () => game.HostlessCanBuzz);
+        Assert.That(game.OnPlayerPressed(game.Players[0]), Is.True);
+        Submit(game, answer);
+        Assert.That(game.Players[0].Sum, Is.EqualTo(expected));
+    }
+
+    [TestCase("Назовите оба фильма (0.5 за каждое)", "Топ Ган / Трансформеры", "Трансформеры", 50)]
+    [TestCase("Назовите оба фильма (0.5 за каждое)", "Топ Ган / Трансформеры", "Трансформеры и Топ Ган", 100)]
+    [TestCase("Назвать имя персонажа ИЛИ 0.5 за название тайтла", "Наруто — 『Хината』", "Наруто", 50)]
+    [TestCase("Назвать имя персонажа ИЛИ 0.5 за название тайтла", "Дюрарара!! — 『Селти』", "Durarara!!", 50)]
+    [TestCase("Назвать имя персонажа ИЛИ 0.5 за название тайтла", "Наруто — 『Хината』", "Хината", 100)]
+    [TestCase("x2 за первую игру, x0.5, если только вторую", "Portal / Minecraft", "Portal", 200)]
+    [TestCase("x2 за первую игру, x0.5, если только вторую", "Portal / Minecraft", "Minecraft", 50)]
+    public async Task PackRules_ApplyBeforeExactMatch(string prompt, string key, string answer, int expected)
+    {
+        var question = CreateQuestion();
+        question.Parameters[QuestionParameterNames.Question] = TextContent(prompt);
+        question.Right.Add(key);
+        question.Right.Add(answer);
         await using var game = await StartAsync(new GeneratedPackage(question));
         await SelectFirstQuestionAsync(game);
         await AdvanceUntilAsync(game, () => game.HostlessCanBuzz);

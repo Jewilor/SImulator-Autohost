@@ -850,14 +850,20 @@ public sealed partial class GameViewModel
         var right = QuestionAnswers;
         var wrong = HostlessWrongAnswers;
         var notes = HostlessNotes;
+        if (basicVerdict != true && HostlessTextAnswerChecker.IsListedWrong(answer, wrong))
+        {
+            return -1m;
+        }
+
+        var explicitGrade = HostlessPackRules.Grade(question, notes, answer, right, basicVerdict == true);
+        if (explicitGrade.HasValue)
+        {
+            return explicitGrade;
+        }
+
         if (basicVerdict == true && (!isAppeal || HostlessTextAnswerChecker.IsExact(answer, right)))
         {
             return 1m;
-        }
-
-        if (HostlessTextAnswerChecker.IsListedWrong(answer, wrong))
-        {
-            return -1m;
         }
 
         var rubric = HostlessScoringRubric.Read(question, notes);

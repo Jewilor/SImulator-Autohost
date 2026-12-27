@@ -64,6 +64,13 @@ internal static class HostlessTrackAnswerChecker
         return incomplete ? false : null;
     }
 
+    internal static bool IsSameName(string answer, string title)
+    {
+        var actual = Normalize(answer);
+        var expected = Normalize(title);
+        return actual == expected || actual.Replace("yu", "u") == expected.Replace("yu", "u");
+    }
+
     private static string Normalize(string text)
     {
         var normalized = HostlessTextAnswerChecker.Normalize(
