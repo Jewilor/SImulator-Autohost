@@ -8,7 +8,7 @@ internal static class HostlessScoringRubric
     private const string Dash = @"\s+[-–—]\s+";
 
     private static readonly Regex ShortRule = new(
-        $@"^[ \t]*(?<part>[^\r\n:–—]{{1,60}}?)[ \t]*[-–—:][ \t]*{Half}[ \t]*[.!]?[ \t]*\r?$",
+        $@"^[ \t]*(?<part>[^\r\n:–—]{{1,60}}?)[ \t]*[-–—:][ \t]*{Half}[ \t]*(?:балл\w*|очк\w*)?[ \t]*[.!]?[ \t]*\r?$",
         RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
     private static readonly Regex WrittenRule = new(
@@ -38,7 +38,8 @@ internal static class HostlessScoringRubric
     internal static decimal? GradeCompoundKey(string question, string notes, string answer, string[] keys, string[] wrong, bool allowTypos)
     {
         var rule = ShortRule.Match(question + "\n" + notes);
-        if (!rule.Success)
+        var asksForSpeaker = Regex.IsMatch(question, @"\bчья\s+(?:фраза|реплика|цитата)\b", RegexOptions.IgnoreCase);
+        if (!rule.Success && !asksForSpeaker)
         {
             return null;
         }
@@ -54,11 +55,13 @@ internal static class HostlessScoringRubric
             return 1m;
         }
 
+        if (!rule.Success)
+        {
+            return null;
+        }
+
         var partial = pairs.Select(parts => parts[1]).ToArray();
-        return Matches(partial) ||
-            (Regex.IsMatch(rule.Groups["part"].Value, @"мульт|фильм|аниме|movie|film|anime", RegexOptions.IgnoreCase) &&
-                HostlessFilmTitles.IsAlternateTitle(answer, partial))
-            ? 0.5m : null;
+        return Matches(partial) || HostlessAnswerAliases.IsAlternateName(answer, partial) ? 0.5m : null;
     }
 
     internal static string[] GetCompoundReferences(string question, string notes, string[] keys, decimal factor) =>

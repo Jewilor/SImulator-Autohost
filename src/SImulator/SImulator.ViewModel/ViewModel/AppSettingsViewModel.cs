@@ -71,6 +71,9 @@ public sealed class AppSettingsViewModel
             Model.RoundTime = defaultSettings.RoundTime;
             Model.ThinkingTime = defaultSettings.ThinkingTime;
             Model.ThinkingTime2 = defaultSettings.ThinkingTime2;
+            Model.HostlessAnswerSeconds = defaultSettings.HostlessAnswerSeconds;
+            Model.AppealPressSeconds = defaultSettings.AppealPressSeconds;
+            Model.AppealEntrySeconds = defaultSettings.AppealEntrySeconds;
             Model.SpecialQuestionThinkingTime = defaultSettings.SpecialQuestionThinkingTime;
             Model.FinalQuestionThinkingTime = defaultSettings.FinalQuestionThinkingTime;
             Model.QuestionReadingSpeed = defaultSettings.QuestionReadingSpeed;

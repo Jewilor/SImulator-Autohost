@@ -33,7 +33,16 @@ public sealed class AppSettings : INotifyPropertyChanged
     [XmlIgnore, System.Text.Json.Serialization.JsonIgnore]
     public string WebPassword { get; set; } = "";
 
-    private int _appealPressSeconds = 9;
+    private int _hostlessAnswerSeconds = 30;
+
+    /// <summary>Time for each buzz opportunity and for entering an answer without a showman.</summary>
+    public int HostlessAnswerSeconds
+    {
+        get => _hostlessAnswerSeconds;
+        set => _hostlessAnswerSeconds = Math.Clamp(value, 1, 300);
+    }
+
+    private int _appealPressSeconds = 30;
     public int AppealPressSeconds
     {
         get => _appealPressSeconds;

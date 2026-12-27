@@ -1315,6 +1315,10 @@
                         <TextBlock Margin="10,0,0,2" FontSize="16" VerticalAlignment="Center" Text="{Binding Settings.PlayerCount}" />
                     </StackPanel>
                     <CheckBox x:Name="HostlessMode" Content="{x:Static vmp:HostlessResources.Mode}" IsChecked="{Binding Settings.PlayWithoutShowman}" Margin="0,10,0,0" />
+                    <TextBlock Text="Время на нажатие кнопки и на ввод ответа, с (1–300)" Margin="0,5,0,0"
+                               TextWrapping="Wrap" />
+                    <TextBox Text="{Binding Settings.HostlessAnswerSeconds, UpdateSourceTrigger=PropertyChanged}"
+                             IsEnabled="{Binding IsChecked, ElementName=HostlessMode}" lb:NumericBehavior.IsAttached="True" />
                     <CheckBox Content="{x:Static vmp:HostlessResources.LocalModel}" IsChecked="{Binding Settings.UseLocalAnswerModel}"
                               IsEnabled="{Binding IsChecked, ElementName=HostlessMode}" Margin="0,5,0,0" />
                 </StackPanel>

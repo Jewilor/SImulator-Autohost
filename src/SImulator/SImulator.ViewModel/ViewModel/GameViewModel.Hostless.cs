@@ -40,7 +40,7 @@ public sealed partial class GameViewModel
     private bool _checkingAnswer;
     private HostlessAssessment? _appeal;
     private readonly HashSet<Guid> _submittedWebAppeals = new();
-    private readonly Dictionary<Guid, TaskCompletionSource<string?>> _pendingWebAppeals = new();
+    private readonly Dictionary<Guid, TaskCompletionSource<HostlessAssessment?>> _pendingWebAppeals = new();
     private (Guid Id, PlayerInfo Player)? _liveWebAnswer;
     private Guid _webAppealWindowId;
     private PlayerInfo? _webAppealOwner;
@@ -197,6 +197,11 @@ public sealed partial class GameViewModel
         if (_isDisposed || window != _webAppealWindowId || deadline != _appealDeadline)
         {
             return;
+        }
+
+        if (_missedAnswerPlayer != null && _webAppealOwner != null && !_webAppealSubmitted && HostlessCanBuzz)
+        {
+            RunQuestionTimer_Executed(null);
         }
 
         _webAppealSubmitted = true;
@@ -556,8 +561,10 @@ public sealed partial class GameViewModel
         HostlessQuestionText = "";
         _hostlessDisplayedText.Clear();
         HostlessNotes = "";
-        var appealsWereOpen = HostlessAppealsOpen || _liveWebAnswer != null;
+        var appealsWereOpen = HostlessAppealsOpen || _liveWebAnswer != null || _missedAnswerPlayer != null;
         _liveWebAnswer = null;
+        _missedAnswerPlayer = null;
+        _activeReview = null;
         _webAppealWindowId = Guid.Empty;
         _webAppealOwner = null;
         _webAppealSubmitted = false;
@@ -579,7 +586,7 @@ public sealed partial class GameViewModel
     {
         foreach (var pending in _pendingWebAppeals.Values)
         {
-            pending.TrySetResult("Оспаривание закрыто");
+            pending.TrySetResult(null);
         }
 
         _pendingWebAppeals.Clear();
@@ -590,6 +597,7 @@ public sealed partial class GameViewModel
         HostlessAnswer = "";
         OnPropertyChanged(nameof(HostlessAnswer));
         HostlessAnswerer = player;
+        _missedAnswerPlayer = null;
         _liveWebAnswer = (Guid.NewGuid(), player);
         _webAppealWindowId = Guid.NewGuid();
         _webAppealOwner = null;
@@ -597,7 +605,7 @@ public sealed partial class GameViewModel
         UpdateWebAppeals();
         if (IsHostlessPointAnswer && _hostlessPointDuration > 0)
         {
-            ThinkingTimeMax = _hostlessPointDuration;
+            ThinkingTimeMax = Math.Max(_hostlessPointDuration, Settings.Model.HostlessAnswerSeconds);
         }
 
         RunThinkingTimer_Executed(0);
@@ -665,6 +673,15 @@ public sealed partial class GameViewModel
                 }
             }
 
+            if (_activeReview != null)
+            {
+                await _activeReview;
+                if (_answerModelCancellation.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+
             CheckingHostlessAnswer = false;
             _hostlessDirectAnswers.Clear();
             _gameActions.MoveNext();
@@ -675,6 +692,7 @@ public sealed partial class GameViewModel
         player.IsSelected = true;
         ThinkingTimeMax = _hostlessDirectDuration > 0 ? _hostlessDirectDuration
             : QuestionForAll ? Settings.Model.FinalQuestionThinkingTime : Settings.Model.SpecialQuestionThinkingTime;
+        ThinkingTimeMax = Math.Max(ThinkingTimeMax, Settings.Model.HostlessAnswerSeconds);
         OpenHostlessInput(player);
     }
 
@@ -755,17 +773,25 @@ public sealed partial class GameViewModel
         CheckingHostlessAnswer = false;
         if (right > 0)
         {
-            Chooser = player;
+            if (_activeReview == null || !HostlessAssessments.Any(item => item.Factor > 0 && _submittedWebAppeals.Contains(item.Id)))
+            {
+                Chooser = player;
+            }
+
             State = QuestionState.Normal;
             _gameActions.OnRightAnswer(!IsQuestionFinished);
             return;
         }
 
         ReturnToQuestion();
-
         if (_selectedPlayers.Count == Players.Count)
         {
             CloseHostlessBuzz();
+        }
+        else if (HostlessCanBuzz)
+        {
+            StartQuestionTimer(QuestionTimeMax);
+            OpenMissedAnswerAppeal(player);
         }
     }
 
@@ -775,7 +801,7 @@ public sealed partial class GameViewModel
         {
             if (_pendingWebAppeals.Remove(id, out var skipped))
             {
-                skipped.TrySetResult("Ответ не отправлен");
+                skipped.TrySetResult(null);
             }
 
             _liveWebAnswer = null;
@@ -806,9 +832,12 @@ public sealed partial class GameViewModel
 
         if (_pendingWebAppeals.Remove(id, out var pending))
         {
-            var result = await ReviewWebAppealAsync(assessment, false);
-            pending.TrySetResult(result);
-            return assessment.Factor;
+            pending.TrySetResult(assessment);
+            if (!_hostlessDirect && _activeReview != null)
+            {
+                await _activeReview;
+                return HostlessAssessments.Any(item => item.Factor > 0) ? 1m : assessment.Factor;
+            }
         }
 
         return finalFactor;

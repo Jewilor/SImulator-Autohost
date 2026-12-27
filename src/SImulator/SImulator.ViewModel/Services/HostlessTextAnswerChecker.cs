@@ -29,7 +29,8 @@ internal static class HostlessTextAnswerChecker
         }
 
         var answerWords = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return keys.Any(key => HasOnlyTypos(answerWords, key));
+        return keys.Any(key => HasOnlyTypos(answerWords, key)) ||
+            HostlessAnswerAliases.IsAlternateName(normalized, keys);
     }
 
     internal static string Normalize(string answer)
@@ -39,10 +40,24 @@ internal static class HostlessTextAnswerChecker
 
         return string.Join(" ", tokens
             .Select(token => token.TrimStart('"', '«', '»', '„', '“', '”').TrimEnd('"', '«', '»', '„', '“', '”', '.', ',', '!', '?', ';', ':'))
-            .Where(token => token.Length > 0));
+            .Where(token => token.Length > 0)
+            .Select(token => token switch
+            {
+                "один" => "1",
+                "два" => "2",
+                "три" => "3",
+                "четыре" => "4",
+                "пять" => "5",
+                "шесть" => "6",
+                "семь" => "7",
+                "восемь" => "8",
+                "девять" => "9",
+                "десять" => "10",
+                _ => token
+            }));
     }
 
-    private static bool HasOnlyTypos(string[] answerWords, string key)
+    internal static bool HasOnlyTypos(string[] answerWords, string key)
     {
         var keyWords = key.Split(' ');
 
@@ -61,6 +76,13 @@ internal static class HostlessTextAnswerChecker
             if (actual == expected)
             {
                 continue;
+            }
+
+            // A hyphenated name may contain a typo in one of its parts.
+            if (actual.Contains('-') && expected.Contains('-'))
+            {
+                actual = actual.Replace("-", "");
+                expected = expected.Replace("-", "");
             }
 
             // Short words, numbers and units can change meaning with a single character.
@@ -82,6 +104,13 @@ internal static class HostlessTextAnswerChecker
                 return false;
             }
 
+            // A missing doubled consonant can accompany a phonetic spelling of a name.
+            if (actual.Length + 1 == expected.Length && MatchesSimplifiedSpelling(actual, expected))
+            {
+                budget--;
+                continue;
+            }
+
             var distance = EditDistance(actual, expected);
 
             if (distance > allowed)
@@ -93,6 +122,19 @@ internal static class HostlessTextAnswerChecker
         }
 
         return true;
+    }
+
+    private static bool MatchesSimplifiedSpelling(string actual, string expected)
+    {
+        for (var index = 1; index < expected.Length; index++)
+        {
+            if (expected[index] == expected[index - 1] && expected.Remove(index, 1) == actual.Replace('э', 'е'))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsAdjacentSwap(string actual, string expected)

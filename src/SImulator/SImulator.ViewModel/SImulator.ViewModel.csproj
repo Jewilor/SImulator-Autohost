@@ -23,6 +23,7 @@
     </Compile>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Services\AnswerAliases.tsv" LogicalName="SImulator.AnswerAliases" />
     <EmbeddedResource Include="Services\AnimatedFilmTitles.tsv" LogicalName="SImulator.AnimatedFilmTitles" />
     <EmbeddedResource Update="Properties\Resources.resx">
       <Generator>PublicResXFileCodeGenerator</Generator>

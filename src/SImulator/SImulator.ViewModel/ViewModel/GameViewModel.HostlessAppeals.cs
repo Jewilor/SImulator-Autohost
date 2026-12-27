@@ -7,6 +7,27 @@ namespace SImulator.ViewModel;
 
 public sealed partial class GameViewModel
 {
+    private PlayerInfo? _missedAnswerPlayer;
+    private Task? _activeReview;
+    private bool IsMissedAnswerReviewActive => _missedAnswerPlayer != null && _webAppealOwner != null &&
+        (!_webAppealSubmitted || _activeReview is { IsCompleted: false });
+
+    private void OpenMissedAnswerAppeal(PlayerInfo player)
+    {
+        var assessment = HostlessAssessments.LastOrDefault();
+        if (assessment?.Player != player || _submittedWebAppeals.Contains(assessment.Id))
+        {
+            return;
+        }
+
+        _missedAnswerPlayer = player;
+        _webAppealWindowId = Guid.NewGuid();
+        _webAppealOwner = null;
+        _webAppealSubmitted = false;
+        SetAppealDeadline(Settings.Model.AppealPressSeconds);
+        UpdateWebAppeals();
+    }
+
     private bool CanAppeal(PlayerInfo player)
     {
         if (_isDisposed || _webAppealSubmitted || (_webAppealOwner != null && _webAppealOwner != player))
@@ -16,6 +37,11 @@ public sealed partial class GameViewModel
 
         if (!HostlessAnswerRevealed)
         {
+            if (_missedAnswerPlayer == player)
+            {
+                return HostlessCanBuzz && _appealClock.ElapsedMilliseconds < _appealDeadline;
+            }
+
             return _liveWebAnswer?.Player == player && (_webAppealOwner == null || _appealClock.ElapsedMilliseconds < _appealDeadline);
         }
 
@@ -120,6 +146,11 @@ public sealed partial class GameViewModel
             }
 
             _webAppealOwner = requester;
+            if (_missedAnswerPlayer != null)
+            {
+                StopQuestionTimer_Executed(null);
+            }
+
             SetAppealDeadline(Settings.Model.AppealEntrySeconds);
             PresentationController.ShowAppealNotice(requester.Name);
             UpdateWebAppeals();
@@ -145,72 +176,139 @@ public sealed partial class GameViewModel
 
         _webAppealSubmitted = true;
         var revealed = HostlessAnswerRevealed;
-        var reviews = new List<Task<string?>>();
-        foreach (var (id, player, assessment) in targets)
+        var reviews = new List<Task<HostlessAssessment?>>();
+        foreach (var (id, _, assessment) in targets)
         {
             _submittedWebAppeals.Add(id);
             if (assessment == null)
             {
-                var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var pending = new TaskCompletionSource<HostlessAssessment?>();
                 _pendingWebAppeals.Add(id, pending);
                 reviews.Add(pending.Task);
             }
             else
             {
-                reviews.Add(ReviewWebAppealAsync(assessment, revealed));
+                reviews.Add(Task.FromResult<HostlessAssessment?>(assessment));
             }
+        }
+
+        UpdateWebAppeals();
+        var review = ReviewWebAppealsAsync(reviews, revealed, _answerModelCancellation.Token);
+        _activeReview = review;
+        var results = await review;
+        if (_isDisposed || results.Length == 0 || windowId != _webAppealWindowId)
+        {
+            return null;
         }
 
         if (revealed && _continuation == EndQuestion)
         {
             ScheduleHostlessAdvance(GetRemainingHostlessRevealMs());
         }
-
-        UpdateWebAppeals();
-        var results = await Task.WhenAll(reviews);
-        if (results.Length == 1)
+        else if (_missedAnswerPlayer != null && HostlessCanBuzz)
         {
-            return results[0];
+            if (HostlessAssessments.Any(item => item.Factor > 0))
+            {
+                State = QuestionState.Normal;
+                StopButtons();
+                _gameActions.OnRightAnswer(!IsQuestionFinished);
+            }
+            else
+            {
+                RunQuestionTimer_Executed(null);
+            }
         }
 
-        return string.Join("\n", results.Select((result, index) => $"{targets[index].Player.Name}: {result}"));
+        return results.Length == 1 ? results[0] :
+            string.Join("\n", results.Select((result, index) => $"{targets[index].Player.Name}: {result}"));
     }
 
-    private async Task<string?> ReviewWebAppealAsync(HostlessAssessment assessment, bool revealed)
+    private async Task<string[]> ReviewWebAppealsAsync(
+        List<Task<HostlessAssessment?>> reviews, bool revealed, CancellationToken cancellationToken)
     {
-        var reward = IsCommonPrice ? Price : assessment.Player.Stake;
-        decimal? verdict = 1m;
-        if (!revealed)
+        var assessments = await Task.WhenAll(reviews);
+        // Preserve the order of submissions, regardless of model latency or the order of player numbers.
+        var verdicts = new decimal?[assessments.Length];
+        for (var index = 0; index < assessments.Length; index++)
         {
-            var basicVerdict = JudgeHostlessAnswer(assessment.Answer);
-            verdict = _hostlessNumericDeviation.HasValue || IsHostlessPointAnswer || LocalInfo.LayoutMode == LayoutMode.AnswerOptions
-                ? basicVerdict.HasValue ? (basicVerdict.Value ? 1m : -1m) : (decimal?)null
-                : await JudgeHostlessTextAsync(assessment.Answer, basicVerdict, isAppeal: true);
+            if (assessments[index] is { } assessment)
+            {
+                verdicts[index] = revealed ? 1m : await GetAppealVerdictAsync(assessment);
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return [];
+            }
         }
 
-        if (_answerModelCancellation.IsCancellationRequested)
+        var results = new string[assessments.Length];
+        var winnerFound = false;
+        for (var index = 0; index < assessments.Length; index++)
         {
-            return null;
+            var assessment = assessments[index];
+            if (assessment == null)
+            {
+                results[index] = "Ответ не отправлен";
+                continue;
+            }
+
+            var verdict = verdicts[index];
+            if (verdict is not > 0 || !Players.Contains(assessment.Player))
+            {
+                results[index] = "Оценка сохранена";
+                continue;
+            }
+
+            var player = assessment.Player;
+            var reward = IsCommonPrice ? Price : player.Stake;
+            var factor = winnerFound ? 0m : Math.Max(assessment.Factor, verdict.Value);
+            var points = (int)(reward * factor);
+            if (!winnerFound)
+            {
+                Chooser = player;
+                winnerFound = true;
+            }
+
+            if (factor == assessment.Factor && points == assessment.Points)
+            {
+                results[index] = "Оценка сохранена";
+                continue;
+            }
+
+            player.Sum += points - assessment.Points;
+            if (assessment.Factor < 0)
+            {
+                player.Wrong--;
+            }
+            else if (assessment.Factor > 0)
+            {
+                player.Right--;
+            }
+
+            if (factor > 0)
+            {
+                player.Right++;
+            }
+
+            PresentationController.PlayerIsRight(Players.IndexOf(player));
+            _gameLogger.Write("Appeal: {0}, {1} → {2}", player.Name, assessment.Points, points);
+            assessment.Factor = factor;
+            assessment.Points = points;
+            results[index] = $"Оценка изменена: {points:+0;-0;0}";
         }
 
-        // A late model result must not overwrite a full score already granted after the reveal.
-        if (verdict is not > 0 || verdict <= assessment.Factor || !Players.Contains(assessment.Player))
+        return results;
+    }
+
+    private Task<decimal?> GetAppealVerdictAsync(HostlessAssessment assessment)
+    {
+        var basicVerdict = JudgeHostlessAnswer(assessment.Answer);
+        if (_hostlessNumericDeviation.HasValue || IsHostlessPointAnswer || LocalInfo.LayoutMode == LayoutMode.AnswerOptions)
         {
-            return "Оценка сохранена";
+            return Task.FromResult<decimal?>(basicVerdict.HasValue ? (basicVerdict.Value ? 1m : -1m) : null);
         }
 
-        var points = (int)(reward * verdict.Value);
-        var player = assessment.Player;
-        player.Sum += points - assessment.Points;
-        if (assessment.Factor <= 0)
-        {
-            player.Right++;
-            player.Wrong--;
-        }
-
-        _gameLogger.Write("Appeal: {0}, {1} → {2}", player.Name, assessment.Points, points);
-        assessment.Factor = verdict.Value;
-        assessment.Points = points;
-        return $"Оценка изменена: {points:+0;-0;0}";
+        return JudgeHostlessTextAsync(assessment.Answer, basicVerdict, isAppeal: true);
     }
 }

@@ -1920,7 +1920,9 @@ public sealed partial class GameViewModel : INotifyPropertyChanged, IButtonManag
 
     public void StartQuestionTimer(int duration = 0)
     {
-        var time = duration > 0 ? duration : Settings.Model.ThinkingTime;
+        var time = PlayWithoutShowman
+            ? Math.Max(duration, Settings.Model.HostlessAnswerSeconds)
+            : Settings.Model.ThinkingTime;
         if (time <= 0)
         {
             return;
@@ -2454,7 +2456,7 @@ public sealed partial class GameViewModel : INotifyPropertyChanged, IButtonManag
 
     private bool ProcessPlayerPress(int index, PlayerInfo player)
     {
-        if (IsPaused || (PlayWithoutShowman && !HostlessCanBuzz))
+        if (IsPaused || (PlayWithoutShowman && (!HostlessCanBuzz || IsMissedAnswerReviewActive)))
         {
             return false;
         }
@@ -2524,7 +2526,7 @@ public sealed partial class GameViewModel : INotifyPropertyChanged, IButtonManag
             StopMediaTimer_Executed(null);
         }
 
-        ThinkingTimeMax = Settings.Model.ThinkingTime2;
+        ThinkingTimeMax = PlayWithoutShowman ? Settings.Model.HostlessAnswerSeconds : Settings.Model.ThinkingTime2;
         if (PlayWithoutShowman)
         {
             OpenHostlessInput(player);

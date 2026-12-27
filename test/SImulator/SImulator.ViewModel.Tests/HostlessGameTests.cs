@@ -34,6 +34,15 @@ public sealed class HostlessGameTests
         Assert.That(game.Chooser, Is.SameAs(second));
     }
 
+    [TestCase("Свинка Пеппа", "Свинка пэпа", null, 100)]
+    [TestCase("Три кота", "3 кота", null, 100)]
+    [TestCase("3 кота", "Три кота", null, 100)]
+    [TestCase("Три кота", "2 кота", null, -100)]
+    [TestCase("Головоломка", "Inside Out", null, 100)]
+    [TestCase("В поисках немо", "Finding Nemo", null, 100)]
+    [TestCase("South Park", "Саут Парк", null, 100)]
+    [TestCase("Куну-фу Панда", "Кунг-фу Панда", null, 100)]
+    [TestCase("Куну-фу Панда", "Кунг фу Панда", null, 100)]
     [TestCase("Киссинджер", "Кисиснджер", null, 100)]
     [TestCase("Марс", "Мрас", null, 100)]
     [TestCase("Марс", "Марш", null, -100)]
@@ -146,6 +155,7 @@ public sealed class HostlessGameTests
         Assert.That(game.TryConnectPlayer("2", "phone-2"), Is.True);
         Assert.That(game.TryConnectPlayer("1", "phone-1"), Is.True);
 
+        game.Settings.Model.AppealPressSeconds = 9;
         await WaitUntilAsync(() => buttons.Selections.ContainsKey("phone-1"), timeoutMs: 15_000);
         var selection = buttons.Selections["phone-1"];
         Assert.That(buttons.Selections.ContainsKey("phone-2"), Is.False);
@@ -373,6 +383,8 @@ public sealed class HostlessGameTests
         Assert.That(first.Wrong, Is.Zero);
         Assert.That(first.Right, Is.EqualTo(1));
         Assert.That(second.Sum, Is.EqualTo(100));
+        Assert.That(game.Chooser, Is.SameAs(first));
+        Assert.That(board.Commands, Does.Contain("PlayerIsRight: 0"));
     }
 
     [Test]
@@ -380,7 +392,7 @@ public sealed class HostlessGameTests
     {
         var buttons = new TestButtonManagerFactory();
         await using var game = await StartAsync(new TestPackageSource(), buttons: buttons);
-        Assert.That(game.Settings.Model.AppealPressSeconds, Is.EqualTo(9));
+        Assert.That(game.Settings.Model.AppealPressSeconds, Is.EqualTo(30));
         game.Settings.Model.AppealPressSeconds = 2;
         var first = game.Players[0];
         Assert.That(game.TryConnectPlayer(first.Name, "phone-1"), Is.True);
@@ -451,10 +463,35 @@ public sealed class HostlessGameTests
         Assert.That(first.Sum, Is.EqualTo(100));
     }
 
-    [TestCase("2,3", new[] { -100, 100, 100, -100, -100 })]
-    [TestCase("1-5", new[] { 100, 100, 100, 100, 100 })]
-    [TestCase("1-3,2,3-5", new[] { 100, 100, 100, 100, 100 })]
-    public async Task WebAppeal_GrantsFullCreditOnlyToSelectedPlayers(string numbers, int[] expected)
+    [Test]
+    public async Task MissedAnswer_RestartsBuzzTimerAndAllowsImmediateAppeal()
+    {
+        var buttons = new TestButtonManagerFactory();
+        await using var game = await StartAsync(new TestPackageSource(), buttons: buttons);
+        game.Settings.Model.HostlessAnswerSeconds = 45;
+        var first = game.Players[0];
+        Assert.That(game.TryConnectPlayer(first.Name, "phone"), Is.True);
+        await SelectFirstQuestionAsync(game);
+        await WaitUntilAsync(() => game.HostlessCanBuzz);
+        Assert.That(game.QuestionTimeMax, Is.EqualTo(45));
+        game.QuestionTime = 44;
+        game.OnPlayerPressed(first.Name);
+        Assert.That(game.ThinkingTimeMax, Is.EqualTo(45));
+        game.OnPlayerAnswered(first.Name, "Самый умный", false);
+        Assert.That(game.QuestionTime, Is.Zero);
+        var window = buttons.Appeals["phone"];
+        Assert.That(await game.TryAppealAsync("phone", window.Id, ""), Is.Not.Null);
+        Assert.That(game.OnPlayerPressed(game.Players[1]), Is.False);
+        Assert.That(await game.TryAppealAsync("phone", window.Id, "1"), Is.EqualTo("Оценка сохранена"));
+        Assert.That(game.OnPlayerPressed(game.Players[1]), Is.True);
+    }
+
+    [TestCase("2,3", new[] { -100, 0, 100, -100, -100 }, true)]
+    [TestCase("2,3", new[] { -100, 100, 0, -100, -100 })]
+    [TestCase("1-5", new[] { 100, 0, 0, 0, 0 })]
+    [TestCase("1-3,2,3-5", new[] { 100, 0, 0, 0, 0 })]
+    public async Task WebAppeal_RewardsFirstAndRefundsOtherSelectedPlayers(
+        string numbers, int[] expected, bool reverseOrder = false)
     {
         var buttons = new TestButtonManagerFactory();
         await using var game = await StartAsync(new TestPackageSource(), buttons: buttons, playerCount: 5);
@@ -464,7 +501,13 @@ public sealed class HostlessGameTests
         }
 
         await SelectFirstQuestionAsync(game);
-        foreach (var player in game.Players)
+        var order = game.Players.ToArray();
+        if (reverseOrder)
+        {
+            Array.Reverse(order);
+        }
+
+        foreach (var player in order)
         {
             await WaitUntilAsync(() => game.HostlessCanBuzz);
             game.OnPlayerPressed(player.Name);
@@ -486,8 +529,25 @@ public sealed class HostlessGameTests
         Assert.That(game.Players.Select(player => player.Sum), Is.All.EqualTo(-100));
         Assert.That(await game.TryAppealAsync("phone-2", window.Id, numbers), Is.Not.Null);
         Assert.That(game.Players.Select(player => player.Sum), Is.EqualTo(expected));
+        Assert.That(game.Chooser, Is.SameAs(game.Players[Array.IndexOf(expected, 100)]));
         Assert.That(await game.TryAppealAsync("phone-2", window.Id, "1-5"), Is.Null);
         Assert.That(game.Players.Select(player => player.Sum), Is.EqualTo(expected));
+    }
+
+    [TestCase("Чья фраза?", "Олаф - Холодное сердце", "Олаф", 100)]
+    [TestCase("Чья фраза?", "Олаф - Холодное сердце", "Холодное сердце", -100)]
+    [TestCase("Имя дракона\r\nВселенная - 0.5 балла", "Дрогон - Игра престолов", "Игра престолов", 50)]
+    public async Task CompoundKey_UsesTheRequestedPart(string prompt, string key, string answer, int expected)
+    {
+        var question = CreateQuestion();
+        question.Parameters[QuestionParameterNames.Question] = TextContent(prompt);
+        question.Right.Add(key);
+        await using var game = await StartAsync(new GeneratedPackage(question));
+        await SelectFirstQuestionAsync(game);
+        await AdvanceUntilAsync(game, () => game.HostlessCanBuzz);
+        Assert.That(game.OnPlayerPressed(game.Players[0]), Is.True);
+        Submit(game, answer);
+        Assert.That(game.Players[0].Sum, Is.EqualTo(expected));
     }
 
     [TestCase("Беймакс", 100)]
@@ -520,8 +580,7 @@ public sealed class HostlessGameTests
         var question = CreateQuestion();
         question.Parameters[QuestionParameterNames.Answer] = TextContent("Показ эталона");
         await using var game = await StartAsync(new GeneratedPackage(question, CreateQuestion()));
-        game.Settings.Model.ThinkingTime = 1;
-        game.Settings.Model.ThinkingTime2 = 1;
+        game.Settings.Model.HostlessAnswerSeconds = 1;
 
         await SelectFirstQuestionAsync(game);
         await WaitUntilAsync(() => game.HostlessCanBuzz);

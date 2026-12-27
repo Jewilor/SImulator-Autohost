@@ -63,7 +63,7 @@ globalThis.siHostlessAppeals = {
             panel.append(button);
         } else {
             const description = document.createElement("div");
-            description.textContent = phase.revealed ? "Засчитать ответы" : "Перепроверить ответы";
+            description.textContent = phase.revealed ? "Первый ответивший получит баллы и ход. Остальным вернутся снятые баллы." : "Перепроверить ответы";
             panel.append(description);
             for (const player of phase.players) {
                 const row = document.createElement("div");
